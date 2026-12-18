@@ -246,10 +246,9 @@
     </svg>`;
   }
   function nav(active) {
-    return `<nav class="nav" aria-label="Main">
-      <a href="#/" ${active === 'home' ? 'aria-current="page"' : ''}>${icons.grid}Habits</a>
-      <a href="#/settings" ${active === 'settings' ? 'aria-current="page"' : ''}>${icons.gear}Settings</a>
-    </nav>`;
+    const chart = `<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></svg>`;
+    const tab = (id, href, ic, label) => `<a href="${href}" ${active === id ? 'aria-current="page"' : ''}>${ic}${label}</a>`;
+    return `<nav class="nav" aria-label="Main">${tab('home', '#/', icons.grid, 'Habits')}${tab('stats', '#/stats', chart, 'Stats')}${tab('settings', '#/settings', icons.gear, 'Settings')}</nav>`;
   }
   const isStandalone = () => window.matchMedia('(display-mode: standalone)').matches || window.navigator.standalone === true;
   const isIOS = () => /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
@@ -290,24 +289,36 @@
       <button class="mbtn" data-act="${act}" data-d="1" aria-label="Next month" ${isCur ? 'disabled' : ''} style="transform:scaleX(-1)">${icons.back}</button></div>`;
   }
   let homeMonth = null;
+  const COLS = 5; // how many recent days the main screen shows
+  function dayCell(h, d, isToday) {
+    const k = keyOf(d), a = amountOn(h, k), g = goalOf(h), ink = readable(h.color);
+    let inner = '', state;
+    if (a >= g) { inner = icons.check(ink); state = 'done'; }
+    else if (a > 0) { inner = `<span style="color:${ink}">${a}/${g}</span>`; state = a + ' of ' + g; }
+    else if (k < h.created) { state = 'before this habit started'; }
+    else if (h.schedule.type === 'times') { inner = '·'; state = 'not done'; }
+    else if (isDue(h, d)) { inner = isToday ? '' : icons.cross; state = isToday ? 'not done yet' : 'missed'; }
+    else { inner = '–'; state = 'not scheduled'; }
+    const label = `${h.name}, ${isToday ? 'today' : DAYS[dow(d)] + ' ' + d.getDate()}: ${state}`;
+    return `<button class="cell${isToday ? ' today' : ''}" data-act="tap" data-id="${h.id}" data-k="${k}" aria-label="${esc(label)}">${inner}</button>`;
+  }
   function home() {
     const t = today(), hs = activeHabits();
-    if (!homeMonth) homeMonth = { y: t.getFullYear(), m: t.getMonth() };
     const doneToday = hs.filter((h) => isDone(h, keyOf(t))).length;
+    const days = Array.from({ length: COLS }, (_, i) => addDays(t, -i));
     const install = !isStandalone() && !db.prefs.installHidden ? `<div class="install" role="note">
         <div><b>Add Aadat to your Home Screen</b>
         <p>${isIOS() ? `In Safari, tap Share ${icons.share}, then <b>Add to Home Screen</b>. It opens like an app and works offline.` : 'Use your browser menu and choose <b>Install app</b> or <b>Add to Home screen</b>.'}</p></div>
         <button class="x" data-act="hide-install" aria-label="Hide this tip">✕</button></div>` : '';
-    const cards = hs.map((h) => {
-      const mc = monthCal(h, homeMonth.y, homeMonth.m);
-      return `<section class="card hcard">
-        <div class="hhead"><a class="name" href="#/habit/${h.id}">${ringIcon(strength(h), h, 40, 4)}
+    const rows = hs.map((h) => `<div class="row">
+        <a class="name" href="#/habit/${h.id}">${ringIcon(strength(h), h, 40, 4)}
           <span class="txt"><span class="n" style="color:${readable(h.color)}">${esc(h.name)}</span><span class="m">${esc(scheduleText(h))}</span></span></a>
-          <span class="count">${mc.pastIn ? `${mc.doneIn}<small>/${mc.pastIn}</small>` : ''}</span></div>
-        <div class="cal small">${mc.cal}</div></section>`;
-    }).join('');
-    const body = hs.length ? `${monthNav(homeMonth.y, homeMonth.m, 'hmonth')}<div class="stack">${cards}</div>
-      <p class="hint">Tap a day to check it off. Tap again to undo. The number shows days done this month.</p>`
+        <div class="cols">${days.map((d, i) => dayCell(h, d, i === 0)).join('')}</div></div>`).join('');
+    const body = hs.length ? `
+      <div class="colhead"><span class="lbl">Last ${COLS} days</span>
+        <div class="cols">${days.map((d, i) => `<div class="${i === 0 ? 'now' : ''}"><span class="t">${d.getDate()}</span><span class="b">${i === 0 ? 'Today' : DOW[dow(d)]}</span></div>`).join('')}</div></div>
+      <div class="list">${rows}</div>
+      <p class="hint">Tap any day to check it off or undo it. The ring is each habit's strength. Tap a habit for its month calendar.</p>`
       : `<div class="empty"><h2>No habits yet</h2><p>Add one with the + button, or start with a few examples.</p>
          <p><button class="btn" data-act="examples">Add examples</button></p></div>`;
     return `<main class="screen">
@@ -318,6 +329,20 @@
     </main>
     <a class="fab" href="#/new" aria-label="New habit">${icons.plus}</a>
     ${nav('home')}`;
+  }
+  // Stats tab: every habit's strength, streak and this month at a glance.
+  function statsList() {
+    const t = today(), hs = activeHabits();
+    const cards = hs.map((h) => {
+      const sk = streak(h), mc = monthCal(h, t.getFullYear(), t.getMonth());
+      return `<a class="card srow" href="#/habit/${h.id}">${ringIcon(strength(h), h, 48, 5)}
+        <span class="txt" style="flex:1;min-width:0"><span class="n" style="color:${readable(h.color)};font-weight:600;font-size:16px">${esc(h.name)}</span>
+        <span class="m" style="font-size:13px;color:var(--muted)">Strength ${strength(h)} · streak ${sk.n} ${sk.unit === 'wk' ? 'wk' : 'd'} · best ${bestStreak(h)}</span></span>
+        <span class="count">${mc.doneIn}<small>/${mc.pastIn}</small></span></a>`;
+    }).join('');
+    return `<main class="screen stack"><div><div class="date">${MONTHS[t.getMonth()]} ${t.getFullYear()}</div><h1 class="title">Stats</h1></div>
+      ${hs.length ? cards + '<p class="hint">Days done this month on the right. Tap a habit for its calendar and history.</p>' : '<div class="empty"><p>No habits yet.</p></div>'}
+    </main>${nav('stats')}`;
   }
 
   function detail(id) {
@@ -417,7 +442,7 @@
         <div class="setrow"><div><div style="font-weight:600">Show Home Screen tip</div><div class="d">${isStandalone() ? 'Aadat is running from your Home Screen' : 'How to add Aadat as an app'}</div></div><button class="btn" data-act="show-install">Show</button></div>
         <div class="setrow"><div><div style="font-weight:600">Delete everything</div><div class="d">Removes all habits from this phone</div></div><button class="btn" data-act="wipe" style="color:#B42318">Delete</button></div>
       </section>
-      <p class="hint" style="text-align:center">Aadat 1.4</p>
+      <p class="hint" style="text-align:center">Aadat 1.5</p>
     </main>${nav('settings')}`;
   }
   function notFound() { return `<main class="screen"><p>That habit was not found.</p><a class="link" href="#/">Back to habits</a></main>`; }
@@ -436,6 +461,7 @@
       else { if (!draft || draft.id !== h.id) draft = Object.assign(JSON.parse(JSON.stringify(h)), { existing: true }); html = form(); }
     }
     else if (parts[0] === 'settings') html = settings();
+    else if (parts[0] === 'stats') html = statsList();
     else html = home();
     if (parts[0] !== 'new' && parts[0] !== 'edit') draft = null;
     rendering = true;
