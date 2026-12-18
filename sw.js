@@ -1,5 +1,5 @@
 // Aadat service worker: keeps the app working offline.
-const CACHE = 'aadat-v1';
+const CACHE = 'aadat-v3';
 const FILES = ['./', 'index.html', 'app.css', 'app.js', 'manifest.webmanifest',
   'icons/icon-192.png', 'icons/icon-512.png', 'icons/apple-touch-icon.png'];
 
