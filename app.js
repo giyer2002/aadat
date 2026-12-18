@@ -259,57 +259,61 @@
   let draft = null;     // habit being created or edited
   let calMonth = null;  // month shown on the stats screen
 
+  // One month of a habit as a small calendar; past days can be tapped.
+  function monthCal(h, y, m) {
+    const t = today(), first = new Date(y, m, 1), nDays = new Date(y, m + 1, 0).getDate();
+    let doneIn = 0, pastIn = 0;
+    let cal = DOW1.map((x) => `<div class="dow" aria-hidden="true">${x}</div>`).join('');
+    for (let i = 0; i < dow(first); i++) cal += '<div></div>';
+    for (let n = 1; n <= nDays; n++) {
+      const d = new Date(y, m, n), k = keyOf(d), fut = d > t, done = isDone(h, k), a = amountOn(h, k), isToday = k === keyOf(t);
+      const before = k < h.created;
+      const missed = !fut && !done && !isToday && !before && h.schedule.type !== 'times' && isDue(h, d);
+      const off = !fut && !done && !before && !missed && !isToday && h.schedule.type !== 'times' && !isDue(h, d) && a === 0;
+      if (!fut && !before) { pastIn++; if (done) doneIn++; }
+      const style = done ? `background:${h.color};color:${onColor(h.color)}`
+        : a > 0 ? `box-shadow:inset 0 0 0 2px ${h.color};color:${readable(h.color)}`
+        : missed ? 'box-shadow:inset 0 0 0 1.5px #E0A458'
+        : isToday ? `box-shadow:inset 0 0 0 2px ${h.color}`
+        : off || before ? 'color:#A8A59D' : '';
+      const lbl = `${h.name}, ${MONTHS[m]} ${n}: ${done ? 'done' : missed ? 'missed' : a > 0 ? a + ' of ' + goalOf(h) : fut ? 'upcoming' : off ? 'not scheduled' : 'not done'}`;
+      cal += fut ? `<div class="d" style="color:#8A8D91" aria-label="${esc(lbl)}">${n}</div>`
+        : `<button class="d" data-act="tap" data-id="${h.id}" data-k="${k}" style="${style}" aria-label="${esc(lbl)}">${n}</button>`;
+    }
+    return { cal, doneIn, pastIn };
+  }
+  function monthNav(y, m, act) {
+    const t = today(), isCur = y === t.getFullYear() && m === t.getMonth();
+    return `<div class="monthnav">
+      <button class="mbtn" data-act="${act}" data-d="-1" aria-label="Previous month">${icons.back}</button>
+      <h2>${MONTHS[m]} ${y}</h2>
+      <button class="mbtn" data-act="${act}" data-d="1" aria-label="Next month" ${isCur ? 'disabled' : ''} style="transform:scaleX(-1)">${icons.back}</button></div>`;
+  }
+  let homeMonth = null;
   function home() {
-    const t = today(), hs = activeHabits(), days = db.prefs.view === 'days';
+    const t = today(), hs = activeHabits();
+    if (!homeMonth) homeMonth = { y: t.getFullYear(), m: t.getMonth() };
     const doneToday = hs.filter((h) => isDone(h, keyOf(t))).length;
-    let heads;
-    if (days) heads = [0, 1, 2, 3, 4].map((i) => { const d = addDays(t, -i); return { t: d.getDate(), b: i === 0 ? 'Today' : DOW[dow(d)] }; });
-    else heads = [0, 1, 2, 3, 4].map((i) => { const w = addDays(weekStart(t), -7 * i); return i === 0 ? { t: 'This', b: 'week' } : { t: MON[w.getMonth()], b: w.getDate() }; });
-
     const install = !isStandalone() && !db.prefs.installHidden ? `<div class="install" role="note">
         <div><b>Add Aadat to your Home Screen</b>
         <p>${isIOS() ? `In Safari, tap Share ${icons.share}, then <b>Add to Home Screen</b>. It opens like an app and works offline.` : 'Use your browser menu and choose <b>Install app</b> or <b>Add to Home screen</b>.'}</p></div>
         <button class="x" data-act="hide-install" aria-label="Hide this tip">✕</button></div>` : '';
-
-    const rows = hs.map((h) => {
-      const cells = [0, 1, 2, 3, 4].map((i) => {
-        if (days) {
-          const d = addDays(t, -i), k = keyOf(d), a = amountOn(h, k), g = goalOf(h);
-          let inner = '', state;
-          if (a >= g) { inner = icons.check(readable(h.color)); state = 'done'; }
-          else if (a > 0) { inner = `<span style="color:${readable(h.color)}">${a}/${g}</span>`; state = a + ' of ' + g; }
-          else if (k < h.created) { inner = ''; state = 'before this habit started'; }
-          else if (h.schedule.type === 'times') { inner = '·'; state = 'not done'; }
-          else if (isDue(h, d)) { inner = i === 0 ? '' : icons.cross; state = i === 0 ? 'not done yet' : 'missed'; }
-          else { inner = '–'; state = 'not scheduled'; }
-          const label = `${h.name}, ${i === 0 ? 'today' : DAYS[dow(d)] + ' ' + d.getDate()}: ${state}`;
-          return `<button class="cell${i === 0 ? ' today' : ''}" data-act="tap" data-id="${h.id}" data-k="${k}" aria-label="${esc(label)}">${inner}</button>`;
-        }
-        const w = addDays(weekStart(t), -7 * i), n = weekCount(h, w), tg = weeklyTarget(h), met = n >= tg;
-        const style = met ? `background:${h.color};color:${onColor(h.color)}` : '';
-        return `<div class="cell${i === 0 && !met ? ' today' : ''}" style="${style}" role="img" aria-label="${esc(h.name)}, week of ${MON[w.getMonth()]} ${w.getDate()}: ${n} of ${tg}">${n}/${tg}</div>`;
-      }).join('');
-      return `<div class="row">
-        <a class="name" href="#/habit/${h.id}">${ringIcon(strength(h), h, 40, 4)}
+    const cards = hs.map((h) => {
+      const mc = monthCal(h, homeMonth.y, homeMonth.m);
+      return `<section class="card hcard">
+        <div class="hhead"><a class="name" href="#/habit/${h.id}">${ringIcon(strength(h), h, 40, 4)}
           <span class="txt"><span class="n" style="color:${readable(h.color)}">${esc(h.name)}</span><span class="m">${esc(scheduleText(h))}</span></span></a>
-        <div class="cols">${cells}</div></div>`;
+          <span class="count">${mc.pastIn ? `${mc.doneIn}<small>/${mc.pastIn}</small>` : ''}</span></div>
+        <div class="cal small">${mc.cal}</div></section>`;
     }).join('');
-
-    const body = hs.length ? `
-      <div class="colhead"><span class="lbl">${days ? 'Last 5 days' : 'Last 5 weeks'}</span>
-        <div class="cols">${heads.map((x, i) => `<div class="${i === 0 ? 'now' : ''}"><span class="t">${x.t}</span><span class="b">${x.b}</span></div>`).join('')}</div></div>
-      <div class="list">${rows}</div>
-      <p class="hint">${days ? 'Tap a day to check it off. Tap again to undo. The ring shows how strong each habit is.' : 'Times done each week against the weekly goal. A filled box means the goal was met.'}</p>`
+    const body = hs.length ? `${monthNav(homeMonth.y, homeMonth.m, 'hmonth')}<div class="stack">${cards}</div>
+      <p class="hint">Tap a day to check it off. Tap again to undo. The number shows days done this month.</p>`
       : `<div class="empty"><h2>No habits yet</h2><p>Add one with the + button, or start with a few examples.</p>
          <p><button class="btn" data-act="examples">Add examples</button></p></div>`;
-
     return `<main class="screen">
       <div class="top"><div><div class="date">${DAYS[dow(t)]}, ${MONTHS[t.getMonth()]} ${t.getDate()}</div><h1 class="title">My habits</h1></div>
         ${hs.length ? `<div class="pill">${doneToday} of ${hs.length} today</div>` : ''}</div>
       ${install}
-      ${hs.length ? `<div class="seg" role="group" aria-label="View">
-        <button data-act="view" data-v="days" aria-pressed="${days}">Days</button>
-        <button data-act="view" data-v="weeks" aria-pressed="${!days}">Weeks</button></div>` : ''}
       ${body}
     </main>
     <a class="fab" href="#/new" aria-label="New habit">${icons.plus}</a>
@@ -321,19 +325,7 @@
     if (!h) return notFound();
     const t = today(), st = strength(h), sk = streak(h);
     if (!calMonth || calMonth.id !== id) calMonth = { id, y: t.getFullYear(), m: t.getMonth() };
-    const first = new Date(calMonth.y, calMonth.m, 1), nDays = new Date(calMonth.y, calMonth.m + 1, 0).getDate();
-    let doneIn = 0, pastIn = 0;
-    let cal = DOW1.map((x) => `<div class="dow" aria-hidden="true">${x}</div>`).join('');
-    for (let i = 0; i < dow(first); i++) cal += '<div></div>';
-    for (let n = 1; n <= nDays; n++) {
-      const d = new Date(calMonth.y, calMonth.m, n), k = keyOf(d), fut = d > t, done = isDone(h, k), a = amountOn(h, k);
-      const missed = !fut && !done && k !== keyOf(t) && isDue(h, d);
-      if (!fut && k >= h.created) { pastIn++; if (done) doneIn++; }
-      const style = done ? `background:${h.color};color:${onColor(h.color)}` : missed ? 'box-shadow:inset 0 0 0 1.5px #E0A458' : a > 0 ? `box-shadow:inset 0 0 0 1.5px ${h.color}` : '';
-      const lbl = `${MONTHS[calMonth.m]} ${n}: ${done ? 'done' : missed ? 'missed' : a > 0 ? a + ' of ' + goalOf(h) : fut ? 'upcoming' : 'not done'}`;
-      cal += fut ? `<div class="d" style="color:#8A8D91" aria-label="${lbl}">${n}</div>`
-        : `<button class="d" data-act="tap" data-id="${h.id}" data-k="${k}" style="${style}" aria-label="${lbl}">${n}</button>`;
-    }
+    const { cal, doneIn, pastIn } = monthCal(h, calMonth.y, calMonth.m);
     const isCurMonth = calMonth.y === t.getFullYear() && calMonth.m === t.getMonth();
     // heatmap: last 26 weeks
     const start = addDays(weekStart(t), -7 * 25);
@@ -425,7 +417,7 @@
         <div class="setrow"><div><div style="font-weight:600">Show Home Screen tip</div><div class="d">${isStandalone() ? 'Aadat is running from your Home Screen' : 'How to add Aadat as an app'}</div></div><button class="btn" data-act="show-install">Show</button></div>
         <div class="setrow"><div><div style="font-weight:600">Delete everything</div><div class="d">Removes all habits from this phone</div></div><button class="btn" data-act="wipe" style="color:#B42318">Delete</button></div>
       </section>
-      <p class="hint" style="text-align:center">Aadat 1.2</p>
+      <p class="hint" style="text-align:center">Aadat 1.4</p>
     </main>${nav('settings')}`;
   }
   function notFound() { return `<main class="screen"><p>That habit was not found.</p><a class="link" href="#/">Back to habits</a></main>`; }
@@ -504,7 +496,7 @@
       tap(h, b.dataset.k); route();
       const again = app.querySelector(`[data-act="tap"][data-id="${h.id}"][data-k="${b.dataset.k}"]`); if (again) again.focus();
     }
-    else if (act === 'view') { db.prefs.view = b.dataset.v; save(); route(); }
+    else if (act === 'hmonth') { homeMonth.m += Number(b.dataset.d); if (homeMonth.m < 0) { homeMonth.m = 11; homeMonth.y--; } if (homeMonth.m > 11) { homeMonth.m = 0; homeMonth.y++; } route(); }
     else if (act === 'hide-install') { db.prefs.installHidden = true; save(); route(); }
     else if (act === 'show-install') { db.prefs.installHidden = false; save(); location.hash = '#/'; }
     else if (act === 'cal') { calMonth.m += Number(b.dataset.d); if (calMonth.m < 0) { calMonth.m = 11; calMonth.y--; } if (calMonth.m > 11) { calMonth.m = 0; calMonth.y++; } route(); }
@@ -590,7 +582,11 @@
   applyBackground();
   route();
   if ('serviceWorker' in navigator && location.protocol !== 'file:') {
-    window.addEventListener('load', () => navigator.serviceWorker.register('sw.js').catch(() => {}));
+    window.addEventListener('load', () => navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' })
+      .then((reg) => reg.update()).catch(() => {}));
+    // When a new version takes over, reload once so the new screens show.
+    let reloaded = false;
+    navigator.serviceWorker.addEventListener('controllerchange', () => { if (!reloaded && !draft) { reloaded = true; location.reload(); } });
   }
   window.__aadat = { db: () => db, strength, streak, bestStreak, isDue, keyOf, parse, addDays, weekCount, weekStart };
 })();

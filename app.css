@@ -95,3 +95,14 @@ h1, h2, h3 { margin: 0; }
 .ownfield .unit { width: 100%; }
 #bg { position: fixed; inset: 0; z-index: -1; background-size: cover; background-position: center; }
 .title, .date { text-shadow: 0 0 12px rgba(246,245,241,.9); }
+.monthnav { display: flex; align-items: center; justify-content: space-between; margin: 16px 0 10px; }
+.monthnav h2 { font-size: 20px; font-weight: 700; }
+.mbtn { width: 44px; height: 44px; border-radius: 22px; border: 0; background: rgba(255,255,255,.85); display: flex; align-items: center; justify-content: center; color: var(--ink); }
+.mbtn:disabled { opacity: .35; }
+.hcard { padding: 12px 12px 10px; }
+.hhead { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
+.count { font-size: 20px; font-weight: 800; white-space: nowrap; }
+.count small { font-size: 13px; font-weight: 600; color: var(--muted); }
+.cal.small { gap: 3px; }
+.cal.small .d { height: 36px; font-size: 13px; }
+.cal.small .dow { font-size: 10px; }
