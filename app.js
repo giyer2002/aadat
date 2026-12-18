@@ -130,7 +130,7 @@
   function weeklyTarget(h) {
     const s = h.schedule;
     if (s.type === 'weekdays') return Math.max(1, s.days.length);
-    if (s.type === 'times') return s.times;
+    if (s.type === 'times') return s.times / Math.max(1, s.weeks || 1);
     if (s.type === 'every') return Math.ceil(7 / s.every);
     return 7;
   }
@@ -155,13 +155,27 @@
     for (let i = 0; i < 7; i++) if (isDone(h, keyOf(addDays(start, i)))) n++;
     return n;
   }
+  // "X times every N weeks" habits are judged per period of N weeks, counted from the habit's first week.
+  const periodWeeks = (h) => Math.max(1, h.schedule.weeks || 1);
+  function periodStart(h, d) {
+    const base = weekStart(parse(h.created)), len = 7 * periodWeeks(h);
+    const days = Math.round((weekStart(d) - base) / 864e5);
+    return addDays(base, Math.floor(days / len) * len);
+  }
+  function periodCount(h, start) {
+    let n = 0;
+    for (let i = 0; i < 7 * periodWeeks(h); i++) if (isDone(h, keyOf(addDays(start, i)))) n++;
+    return n;
+  }
+  const periodMet = (h, start) => periodCount(h, start) >= h.schedule.times;
   function streak(h) {
     const t = today();
     if (h.schedule.type === 'times') {
-      let w = weekStart(t), n = 0;
-      if (weekCount(h, w) < h.schedule.times) w = addDays(w, -7);
-      while (keyOf(addDays(w, 6)) >= h.created && weekCount(h, w) >= h.schedule.times) { n++; w = addDays(w, -7); }
-      return { n, unit: 'wk' };
+      const len = 7 * periodWeeks(h);
+      let p = periodStart(h, t), n = 0;
+      if (!periodMet(h, p)) p = addDays(p, -len);
+      while (keyOf(addDays(p, len - 1)) >= h.created && periodMet(h, p)) { n++; p = addDays(p, -len); }
+      return { n: n * periodWeeks(h), unit: 'wk' };
     }
     let d = t, n = 0;
     if (!isDone(h, keyOf(d))) d = addDays(d, -1);
@@ -175,10 +189,11 @@
     const t = today();
     let best = 0, cur = 0;
     if (h.schedule.type === 'times') {
-      for (let w = weekStart(parse(h.created)); w <= t; w = addDays(w, 7)) {
-        if (weekCount(h, w) >= h.schedule.times) best = Math.max(best, ++cur); else if (w < weekStart(t)) cur = 0;
+      const len = 7 * periodWeeks(h), now = periodStart(h, t);
+      for (let p = periodStart(h, parse(h.created)); p <= t; p = addDays(p, len)) {
+        if (periodMet(h, p)) best = Math.max(best, ++cur); else if (p < now) cur = 0;
       }
-      return best;
+      return best * periodWeeks(h);
     }
     for (let d = parse(h.created); d <= t; d = addDays(d, 1)) {
       if (isDone(h, keyOf(d))) best = Math.max(best, ++cur);
@@ -186,14 +201,15 @@
     }
     return best;
   }
-  // Habit strength, 0-100: rises with each kept day or week, drops gently with each miss.
+  // Habit strength, 0-100: rises with each kept day or period, drops gently with each miss.
   function strength(h) {
     const t = today();
     let s = 0;
     if (h.schedule.type === 'times') {
-      for (let w = weekStart(parse(h.created)); w <= t; w = addDays(w, 7)) {
-        const c = weekCount(h, w), cur = keyOf(w) === keyOf(weekStart(t));
-        if (cur && c < h.schedule.times) break;
+      const len = 7 * periodWeeks(h), now = periodStart(h, t);
+      for (let p = periodStart(h, parse(h.created)); p <= t; p = addDays(p, len)) {
+        const c = periodCount(h, p);
+        if (keyOf(p) === keyOf(now) && c < h.schedule.times) break;
         s += 0.3 * (Math.min(1, c / h.schedule.times) - s);
       }
       return Math.round(s * 100);
@@ -209,7 +225,7 @@
   function totalDone(h) { return Object.keys(db.checks[h.id] || {}).filter((k) => isDone(h, k)).length; }
   function scheduleText(h) {
     const s = h.schedule;
-    let t = s.type === 'daily' ? 'Daily' : s.type === 'times' ? s.times + '× a week'
+    let t = s.type === 'daily' ? 'Daily' : s.type === 'times' ? (Math.max(1, s.weeks || 1) === 1 ? (s.times === 1 ? 'Weekly' : s.times + '× a week') : (s.times === 1 ? 'Every ' + s.weeks + ' weeks' : s.times + '× per ' + s.weeks + ' wks'))
       : s.type === 'every' ? 'Every ' + s.every + ' days'
       : s.days.length === 5 && s.days.every((x) => x < 5) ? 'Weekdays'
       : s.days.length === 2 && s.days.includes(5) && s.days.includes(6) ? 'Weekends'
@@ -296,7 +312,7 @@
     if (a >= g) { inner = icons.check(ink); state = 'done'; }
     else if (a > 0) { inner = `<span style="color:${ink}">${a}/${g}</span>`; state = a + ' of ' + g; }
     else if (k < h.created) { state = 'before this habit started'; }
-    else if (h.schedule.type === 'times') { inner = '·'; state = 'not done'; }
+    else if (h.schedule.type === 'times') { const met = periodMet(h, periodStart(h, d)); inner = met ? '–' : '·'; state = met ? 'goal for this period already met' : 'not done'; }
     else if (isDue(h, d)) { inner = isToday ? '' : icons.cross; state = isToday ? 'not done yet' : 'missed'; }
     else { inner = '–'; state = 'not scheduled'; }
     const label = `${h.name}, ${isToday ? 'today' : DAYS[dow(d)] + ' ' + d.getDate()}: ${state}`;
@@ -365,7 +381,7 @@
       <div><h1 class="title" style="color:${readable(h.color)};font-size:28px;display:flex;align-items:center;gap:10px">${iconHtml(h.icon, readable(h.color), 28)}${esc(h.name)}</h1><div class="date">${esc(scheduleText(h))}</div></div>
       <div class="card" style="display:flex;align-items:center;gap:16px">${ringIcon(st, h, 84, 8)}
         <div><div style="font-size:17px;font-weight:600">Habit strength ${st}</div>
-        <div class="date" style="line-height:1.4;margin-top:2px">Each kept ${h.schedule.type === 'times' ? 'week' : 'day'} raises it; a miss lowers it a little.</div></div></div>
+        <div class="date" style="line-height:1.4;margin-top:2px">Each kept ${h.schedule.type === 'times' ? (periodWeeks(h) > 1 ? periodWeeks(h) + '-week period' : 'week') : 'day'} raises it; a miss lowers it a little.</div></div></div>
       <div class="stats3">
         <div class="stat"><div class="v" style="color:#9A4A06">${sk.n}</div><div class="k">Streak (${sk.unit === 'wk' ? 'weeks' : 'days'})</div></div>
         <div class="stat"><div class="v">${bestStreak(h)}</div><div class="k">Best streak</div></div>
@@ -386,11 +402,12 @@
   function form() {
     const d = draft, s = d.schedule, editing = !!db.habits.find((x) => x.id === d.id);
     const summary = s.type === 'daily' ? 'Every day.' : s.type === 'weekdays' ? (s.days.length ? 'On ' + s.days.map((x) => DOW[x]).join(', ') + '.' : 'Pick at least one day.')
-      : s.type === 'times' ? s.times + ' times a week, on any days.' : 'Every ' + s.every + ' days, counted from the last time you did it.';
+      : s.type === 'times' ? ((s.weeks || 1) === 1 ? s.times + (s.times === 1 ? ' time' : ' times') + ' a week, on any days.' : (s.times === 1 ? 'Once' : s.times + ' times') + ' every ' + s.weeks + ' weeks, on any days in that stretch.') : 'Every ' + s.every + ' days, counted from the last time you did it.';
     const opt = (v, l) => `<button class="opt" data-act="stype" data-v="${v}" aria-pressed="${s.type === v}" style="${s.type === v ? `background:${d.color};color:${onColor(d.color)};border-color:${d.color}` : ''}">${l}</button>`;
     let extra = '';
     if (s.type === 'weekdays') extra = `<div class="days7">${DOW1.map((x, i) => `<button class="day" data-act="sday" data-i="${i}" aria-label="${DAYS[i]}" aria-pressed="${s.days.includes(i)}" style="${s.days.includes(i) ? `background:${d.color};color:${onColor(d.color)}` : ''}">${x}</button>`).join('')}</div>`;
-    if (s.type === 'times') extra = stepper('times', s.times + ' times a week');
+    if (s.type === 'times') extra = stepper('times', (s.times === 1 ? 'Once' : s.times + ' times')) + stepper('weeks', (s.weeks || 1) === 1 ? 'every week' : 'every ' + s.weeks + ' weeks') +
+      `<div class="presets"><button class="btn" data-act="preset" data-t="1" data-w="1">Once a week</button><button class="btn" data-act="preset" data-t="1" data-w="2">Once every 2 weeks</button><button class="btn" data-act="preset" data-t="1" data-w="4">Once every 4 weeks</button></div>`;
     if (s.type === 'every') extra = stepper('every', 'Every ' + s.every + ' days');
     return `<main class="screen stack">
       <div class="bar"><a class="link" href="${editing ? '#/habit/' + d.id : '#/'}">Cancel</a><h1 style="font-size:18px">${editing ? 'Edit habit' : 'New habit'}</h1><span style="width:52px"></span></div>
@@ -406,7 +423,7 @@
           <label class="ownfield"><span class="sr">Use an emoji</span><input id="hemoji" class="unit" maxlength="8" placeholder="Or type an emoji" value="${d.icon && d.icon.type === 'emoji' ? esc(d.icon.value) : ''}" autocomplete="off"></label>
           <label class="btn" style="display:inline-flex;align-items:center;gap:6px;flex-shrink:0">${d.icon && d.icon.type === 'img' ? iconHtml(d.icon, '', 24) : ''}Add picture<input type="file" accept="image/*" id="hicon" class="sr"></label>
         </div></div>
-      <div><span class="label">How often</span><div class="opts">${opt('daily', 'Every day')}${opt('weekdays', 'Some days')}${opt('times', 'Times a week')}${opt('every', 'Every few days')}</div>
+      <div><span class="label">How often</span><div class="opts">${opt('daily', 'Every day')}${opt('weekdays', 'Some days')}${opt('times', 'Weekly / every few weeks')}${opt('every', 'Every few days')}</div>
         <div class="card stack" style="margin-top:8px;padding:14px">${extra}<div>${summary}</div></div></div>
       <div><span class="label">Goal each time</span><div class="card stack" style="padding:12px">
         ${stepper('goal', goalOf(d) === 1 ? 'Done once' : goalOf(d) + ' times')}
@@ -442,7 +459,7 @@
         <div class="setrow"><div><div style="font-weight:600">Show Home Screen tip</div><div class="d">${isStandalone() ? 'Aadat is running from your Home Screen' : 'How to add Aadat as an app'}</div></div><button class="btn" data-act="show-install">Show</button></div>
         <div class="setrow"><div><div style="font-weight:600">Delete everything</div><div class="d">Removes all habits from this phone</div></div><button class="btn" data-act="wipe" style="color:#B42318">Delete</button></div>
       </section>
-      <p class="hint" style="text-align:center">Aadat 1.5</p>
+      <p class="hint" style="text-align:center">Aadat 1.6</p>
     </main>${nav('settings')}`;
   }
   function notFound() { return `<main class="screen"><p>That habit was not found.</p><a class="link" href="#/">Back to habits</a></main>`; }
@@ -469,7 +486,7 @@
   }
   function newDraft() {
     const used = db.habits.map((h) => h.color);
-    return { id: uid(), name: '', color: COLORS.find((c) => !used.includes(c)) || COLORS[0], schedule: { type: 'daily', days: [0, 1, 2, 3, 4], times: 3, every: 2 }, goal: 1, unit: '' };
+    return { id: uid(), name: '', color: COLORS.find((c) => !used.includes(c)) || COLORS[0], schedule: { type: 'daily', days: [0, 1, 2, 3, 4], times: 3, every: 2, weeks: 1 }, goal: 1, unit: '' };
   }
   function toast(msg) {
     const el = document.createElement('div'); el.className = 'toast'; el.setAttribute('role', 'status'); el.textContent = msg;
@@ -532,6 +549,7 @@
         .forEach(([name, sc, goal, unit, ic], i) => db.habits.push({ id: uid(), name, color: COLORS[i], icon: { type: 'svg', name: ic }, schedule: Object.assign({ days: [0, 1, 2, 3, 4], times: 3, every: 2 }, sc), goal, unit, created: k, order: i }));
       save(); route();
     }
+    else if (draft && act === 'preset') { draft.schedule.times = Number(b.dataset.t); draft.schedule.weeks = Number(b.dataset.w); route(); }
     else if (draft && act === 'icon') { draft.icon = b.dataset.t === 'none' ? null : { type: 'svg', name: b.dataset.n }; route(); }
     else if (draft && act === 'color') { draft.color = b.dataset.c; route(); }
     else if (draft && act === 'stype') { draft.schedule.type = b.dataset.v; route(); }
@@ -543,7 +561,8 @@
     else if (draft && act === 'step') {
       const f = b.dataset.f, dd = Number(b.dataset.d);
       if (f === 'goal') draft.goal = Math.min(99, Math.max(1, goalOf(draft) + dd));
-      if (f === 'times') draft.schedule.times = Math.min(7, Math.max(1, draft.schedule.times + dd));
+      if (f === 'times') draft.schedule.times = Math.min(7 * (draft.schedule.weeks || 1), Math.max(1, draft.schedule.times + dd));
+      if (f === 'weeks') { draft.schedule.weeks = Math.min(12, Math.max(1, (draft.schedule.weeks || 1) + dd)); draft.schedule.times = Math.min(draft.schedule.times, 7 * draft.schedule.weeks); }
       if (f === 'every') draft.schedule.every = Math.min(30, Math.max(2, draft.schedule.every + dd));
       route();
       const again = app.querySelector(`[data-act="step"][data-f="${f}"][data-d="${dd}"]`); if (again) again.focus();

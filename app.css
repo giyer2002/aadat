@@ -108,3 +108,5 @@ h1, h2, h3 { margin: 0; }
 .cal.small .dow { font-size: 10px; }
 .srow { display: flex; align-items: center; gap: 12px; text-decoration: none; color: inherit; padding: 12px 14px; }
 .srow .txt { display: flex; flex-direction: column; }
+.presets { display: flex; gap: 8px; flex-wrap: wrap; }
+.presets .btn { font-size: 14px; }
